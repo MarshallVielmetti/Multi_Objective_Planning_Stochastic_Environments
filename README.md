@@ -362,9 +362,7 @@ uv run smo-sst animate runs/main --method target_sst --environment 2 \
 uv run smo-sst report runs/main
 ```
 
-`--point` indexes the saved construction front, including the empty policy when nondominated.
-By default, visualization chooses the policy with the largest single-policy hypervolume rectangle using fresh evaluation estimates.
-Animation uses new rollouts with its own recorded seed, not construction particles.
+By default, visualization chooses the policy with the largest single-policy hypervolume rectangle.
 Animated particle markers turn red after capture, but simulation continues.
 The static figure colors an entire trajectory red if that rollout eventually fails.
 The animation shows active adversaries from particle 1 only, because each particle has a different hybrid environment state.
@@ -372,38 +370,6 @@ The figure and animation explicitly identify this choice.
 Frame capping can increase playback speed beyond the requested nominal speed; frame times are saved in the adjacent JSON metadata.
 Use `--max-frames` and `--dpi` to control GIF memory and file size.
 Static scientific plots use Matplotlib, with embedded fonts in PDF and text retained in SVG.
-
-## Algorithm fidelity
-
-Each iteration uniformly selects **one** active node with policy depth below `max_depth`, then samples a waypoint uniformly in `[0,64]^2` and an integer duration uniformly in `1..tau_max`.
-The root remains selectable throughout the search.
-There is no goal bias, nearest-state parent rule, bounded-lag proposal batch, failed-particle resampling, or goal-acceptance gate.
-These mechanisms appear in predecessor material but are absent from the current active pseudocode and objective.
-
-Every node stores an empirical joint terminal-state law: ego `(px,py,theta,v)`, each labeled adversary `(rx,ry,n,mode)`, and the absorbing failure indicator.
-Particles additionally carry cumulative running cost, which is excluded from the state-space transport metric.
-Failure is endpoint capture by an active adversary, with the indicator absorbing after the first violation.
-All failed particles continue evolving and contributing to both expectations with the original fixed denominator.
-The score is the mean running cost plus the current terminal cost, so extending a policy replaces the previous terminal contribution rather than accumulating it again.
-Policies of every retained depth, including zero, belong to the solution space.
-The final construction Pareto front is extracted from retained active nodes **and their surviving inactive ancestors**, matching the graph returned by the algorithm.
-
-Witnesses are permanently centered at their first cloud and partitioned by **policy depth**, not elapsed simulation steps.
-The representative update first computes strict Pareto nondominance, then retains the minimum-cost member of each `floor(risk/risk_resolution)` cell, breaking ties by risk and creation order.
-It also handles the endpoint cell at risk one.
-Pruned representatives become inactive; leaf deletion recursively removes unused inactive ancestors.
-Inactive ancestors retain genealogy for policy reconstruction but release rollout storage unless the cloud is also a witness center.
-RRT disables witness assignment and pruning and otherwise uses the identical simulator, sampling, and objective.
-
-The original four groups use the unicycle feedback formulas preserved in the comments of `sections/results.tex`.
-Predictive SMO-SST uses the separately documented additional family with the same speed law and physical dynamics.
-Process noise is exactly `2*Beta(3,3)-1`, scaled by the specified coordinate half-widths.
-The rejection sampler has acceptance probability `8/15` and does not approximate Beta noise by a Gaussian or a lookup table.
-At exactly zero pursuit distance, the adversary's deterministic displacement is defined as zero.
-Controls, stochastic mode transitions, and pursuit directions use the current state.
-Newly activated adversaries begin moving on the next step; newly terminal adversaries cannot capture at that endpoint.
-The 64-by-64 region bounds waypoint sampling; trajectories are not clipped to its boundary.
-Heading is unwrapped, consistent with the paper's Euclidean ego-state metric.
 
 ## Transport acceleration and its limits
 
@@ -413,108 +379,12 @@ The full ground metric is the manuscript's
 d_b = (||x-x'||_2 + ||z-z'||_2 + C_M 1[m != m']) / D_Y + |b-b'|.
 ```
 
-`m != m'` means disagreement in the joint labeled mode tuple, counted once, not a Hamming sum.
-`D_Y` is a documented conservative finite-horizon reachable-box diameter computed from the configuration.
-Failed particles retain their continuous and hybrid states in this metric.
+`m != m'` means disagreement in the joint labeled mode tuple.
+`D_Y` is a  conservative upper bound.
 
-The fast mode has three stages:
+To accelerate the computation, we take the following hierarchical approach:
 
 1. Retrieve `shortlist` same-depth witnesses using a three-dimensional embedding of mean ego position and failure probability.
    An append-only forest of binary-merged KD-tree blocks avoids rebuilding the entire index on every insertion.
 2. Reject candidates using a rigorous lower bound: Euclidean distances between ego/environment means, the largest labeled-mode marginal total variation, and the Bernoulli failure distance.
 3. Sort both clouds along four ego-position projections with failure as the primary sorting key, evaluate the full ground metric under each resulting particle permutation, and take the minimum coupling cost.
-
-Each permutation is a feasible coupling of the uniform empirical measures, so its cost is an **upper bound** on empirical W1.
-Every accepted merge passes that full-state upper bound at the configured radius.
-The embedding alone never authorizes a merge.
-Shortlisting and conservative couplings can create additional witnesses and need not return the exact nearest witness.
-They do not imply empirical-estimator consistency or preserve every exact-law theorem of the paper automatically.
-The exact-law radius must not be interpreted as a guarantee about the unknown population distributions.
-Set `distance = "exact"` for exhaustive same-depth witness search with minimum-cost assignment under the identical full metric; this is a slow correctness oracle, not the throughput configuration.
-Tests compare the lower and upper bounds with exact assignments on stochastic hybrid particle clouds.
-
-For P particles, fixed state dimension, four projections, and a fixed shortlist, signatures cost `O(P log P)` and each coupling costs `O(P)`.
-The fast mode never forms the `P × P` distance matrix used by exact transport.
-KD-tree retrieval is in three dimensions; its worst case is still linear, and performance is measured on the growing trees rather than claimed from a worst-case constant bound.
-Metrics record bound evaluations, lower-bound exclusions, and witnesses omitted from shortlists.
-
-Rollouts fuse all particle/time/controller/adversary loops in optimized C++ with persistent native workers.
-Parallelism is across particles of a **single sequential expansion**; accepted nodes are immediately eligible to be parents.
-RNG states are attached to particles, so changing the native worker count does not change iteration-budget results.
-The native kernel uses float32 particle storage and double-precision intermediate arithmetic; objective aggregation and transport costs use float64.
-No fast-math compiler flags are enabled.
-The parent cloud is immutable during rollout.
-
-## nHV and confidence intervals
-
-The current manuscript reports nHV but does not define its numerical reference point.
-This implementation uses the predecessor protocol's fixed ideal point `(0,0)` and reference `(1,C_bar)`, where `C_bar = 2.1*T_max` and `T_max = max_depth*tau_max*dt`.
-The bound follows from running cost at most `1.1*T_max` and terminal cost at most `T_max`.
-The same reference applies to every method and environment; it is never fitted to an observed front.
-The report records both raw reference coordinates and the normalization.
-
-```text
-nHV(F) = area(union over (q,c) in F of [q,1] × [c,C_bar]) / C_bar.
-```
-
-Points outside the reference rectangle contribute zero, dominated points are removed, and an empty front has nHV zero.
-Because the current problem includes the empty policy and uses a terminal distance penalty instead of a hard goal constraint, a valid run generally has nonzero baseline nHV before any expansion.
-Goal-conditioned nHV from older experiments is a different statistic and is not silently substituted here.
-
-The primary `nhv` column scores the retained **construction** front, consistent with the particle-based procedure described in the active paper.
-`evaluation_nhv` freezes those selected policies and independently replays each one with `evaluation_particles` fresh IID rollouts, then recomputes the nondominated front and nHV.
-Construction-dominated policies are not independently evaluated; the second metric evaluates the selected finite portfolio, not an oracle frontier over every sampled policy.
-Independent evaluation is outside the search-time budget and its time is recorded separately.
-
-The reported confidence interval for the **mean** nHV is a two-sided BCa bootstrap over paired environments, normally with 10,000 resamples and 95% confidence.
-The confidence unit is the whole environment/run, never an individual particle or a front point.
-Every pairwise method difference is computed within environment before bootstrapping those differences.
-These are individual confidence intervals, without a simultaneous multiple-comparison claim.
-Fewer than two environments yields an unavailable interval rather than a spurious certainty claim.
-Constant samples yield the explicit degenerate empirical-bootstrap interval; the report does not claim that unobserved population variation is zero.
-A percentile fallback is labeled when BCa is undefined.
-
-Each run additionally includes a conservative Monte Carlo nHV interval for its **frozen portfolio**.
-Two-sided exact Clopper–Pearson risk intervals and bounded-cost Hoeffding intervals use a Bonferroni allocation across both objectives and all selected policies.
-Monotonicity of hypervolume turns upper objective bounds into the lower nHV bound, and lower objective bounds into the upper nHV bound.
-This conditional Monte Carlo interval and the across-environment bootstrap answer different questions and are reported separately.
-
-## Explicit numerical completions
-
-The active paper omits several settings needed for an executable experiment.
-These choices are saved in full in every study manifest and are not presented as recovered evidence for the manuscript's existing table.
-
-| Setting | Default | Source or rationale |
-| --- | ---: | --- |
-| Environments / time / particles | 30 / 120 s / 256 | Active results section |
-| Region / adversaries / reference | 64 / 8 / (60,60) | Active results section |
-| Noise / controller / hazard constants | See `Config` | Active results section and its formula comments |
-| `dt`, `vmax`, `amax`, `omega_max` | 0.1, 1, 0.5, 0.3 | Prior local `cdc_2026_pareto_sst` experiment configuration |
-| Depth / maximum edge duration | 20 / 100 steps | Prior local experiment configuration |
-| Launcher placement | IID uniform `[8,56]^2` | Prior local experiment configuration |
-| Risk-cell resolution | 0.01 | Explicit completion for the current risk-cell rule |
-| `C_M` | 1 | Explicit completion of the current ground metric |
-| Witness radius | 0.025 | Explicit choice in the current normalized metric; no pilot tuning claim |
-| Shortlist / projections / index block | 8 / 4 / 128 | Computational choices |
-| Fresh evaluation / bootstrap | 4096 / 10000 | Evaluation precision choices |
-
-The old witness radius 0.25 used a different metric and is not transferable numerically.
-The predecessor's spatial parent-selection rule and goal archive are not imported.
-The inactive `sections/appendix/algorithmic_optimizations.tex` mixes those older mechanisms with transport optimizations; only the compatible conservative transport idea is used.
-The included defaults preserve the reported case-study dynamics; no environment simplification was required to achieve the measured throughput target.
-Reproducing the exact printed nHV values requires the original missing configuration, seeds, raw runs, and normalization provenance; this implementation does not fabricate confidence intervals for those four printed means.
-
-## Artifacts and reproducibility
-
-`manifest.json` stores the complete resolved configuration, Python/platform/dependency versions, source fingerprint, method set, budget type, and hypervolume definition.
-Each environment/method JSON stores launchers, random seeds, front policies, construction and evaluation objectives, Monte Carlo intervals, timing, retained-node counts, memory used by particle clouds, and search history.
-`--save-tree` adds lightweight retained-tree arrays suitable for further plotting.
-Full particle clouds are released after each run to bound study memory.
-RRT retains all nodes by definition, so its within-run memory grows with iterations; `cloud_memory_bytes` reports particle storage only and excludes Python/index overhead.
-
-`report.json`, `summary.csv`, `report.md`, and `table.tex` are generated from the same complete paired dataset.
-An incomplete study is rejected by the reporting command instead of silently dropping missing environments.
-Resume requires the identical source fingerprint, configuration, method set, and runtime provenance, so different versions cannot be silently mixed.
-Completed runs are written atomically.
-The results directory and native build cache are ignored by Git; source, tests, and configuration are tracked.
-The native library is loaded through a checked ctypes boundary and can be reused directly through `Config`, `Simulator`, and `Planner` in Python.

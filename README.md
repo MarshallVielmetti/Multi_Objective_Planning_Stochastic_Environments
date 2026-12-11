@@ -1,9 +1,17 @@
 # SMO-SST experiments
 
-This directory implements the equations and sequential SMO-SST pseudocode in `sections/system_model.tex`, `sections/problem_formulation.tex`, `sections/methods.tex`, `sections/pop_smo_sst.tex`, and `sections/results.tex`.
-It includes the four internal ablations, paired experiments, normalized hypervolume (nHV), confidence intervals, independent evaluation, figures, and GIFs.
-An additional opt-in `predictive_sst` group samples radial/tangential avoidance gains and weights threats by predicted closest approach and remaining projectile lifetime.
-Its equations, parameter choices, sampling law, and commands are documented in [PREDICTIVE_POLICY.md](PREDICTIVE_POLICY.md).
+This repository contains the code for the paper "Multi-Objective Planning in Stochastic Environments". 
+```
+@misc{vielmettiMulti2026,
+      title={Multi-Objective Kinodynamic Planning in Stochastic Environments}, 
+      author={Thomas Marshall Vielmetti and Daniel Cherenson and Dimitra Panagou},
+      year={2026},
+      eprint={2607.19284},
+      archivePrefix={arXiv},
+      primaryClass={cs.RO},
+      url={https://arxiv.org/abs/2607.19284}, 
+}
+```
 
 ## Install and run
 
